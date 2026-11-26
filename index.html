@@ -485,7 +485,7 @@ tbody tr:hover td{background:var(--pl)}
     <input type="file" id="fi" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleFile(this.files[0])">
     <div style="margin-top:10px;padding:10px 12px;background:var(--bg3);border-radius:var(--rx);font-size:12px;color:var(--text2)">
       คอลัมน์: <b>Order ID · SKU · แบรนด์ · ขนาด · Qty · Consign · Tracking · Status</b>
-      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-65</span>
+      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-66</span>
     </div>
     <div id="ul-alert" style="margin-top:10px"></div>
   </div>
@@ -4813,6 +4813,7 @@ var QCVID={
     this.writable=writable;
     var sess={id:'VID-'+base,oid:oid,tracking:trk||'',start:new Date().toISOString(),file:name,path:dd.path+'/'+name,user:localStorage.getItem('WMS_USR')||'PC',device:localStorage.getItem('WMS_DEV')||'WMS-PC',status:'recording',bytes:0,t0:Date.now()};
     sess._wq=Promise.resolve(); // คิวเขียนไฟล์ serialize — กันก้อนข้อมูลเขียนสลับลำดับ (ftyp/moov ต้องมาก่อน)
+    sess.writable=writable; // ผูก writable เข้ากับ session นี้ — ตอนปิดจะ close ตัวที่ถูกต้องเสมอ
     this.session=sess;
     try{localStorage.setItem('WMS_VID_OPEN',JSON.stringify({file:name,path:sess.path,oid:oid,start:sess.start}));}catch(e){}
     try{this.rec=new MediaRecorder(this.stream,{mimeType:mime});}catch(e){try{this.rec=new MediaRecorder(this.stream);}catch(e2){this.warn('อัดไม่ได้: '+(e2&&e2.message||e2));return;}}
@@ -4842,7 +4843,7 @@ var QCVID={
     return new Promise(function(res){
       function fin(){
         (async function(){try{if(sess._wq)await sess._wq;}catch(e){} // รอก้อนข้อมูลที่ค้างเขียนให้จบก่อน แล้วค่อยปิด (กันไฟล์ขาดท้าย)
-          try{if(self.writable)await self.writable.close();}catch(e){}
+          try{if(sess.writable)await sess.writable.close();}catch(e){}
           sess.end=new Date().toISOString();sess.duration=Math.round((Date.now()-sess.t0)/1000);sess.status='completed';
           self.saveSession(sess);
           clearInterval(self.timer);try{localStorage.removeItem('WMS_VID_OPEN');}catch(e){}
