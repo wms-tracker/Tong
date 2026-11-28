@@ -485,7 +485,7 @@ tbody tr:hover td{background:var(--pl)}
     <input type="file" id="fi" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleFile(this.files[0])">
     <div style="margin-top:10px;padding:10px 12px;background:var(--bg3);border-radius:var(--rx);font-size:12px;color:var(--text2)">
       คอลัมน์: <b>Order ID · SKU · แบรนด์ · ขนาด · Qty · Consign · Tracking · Status</b>
-      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-66</span>
+      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-67</span>
     </div>
     <div id="ul-alert" style="margin-top:10px"></div>
   </div>
@@ -1243,7 +1243,7 @@ function init(){
   API_URL=localStorage.getItem('WMS_URL')||'';
   FB_URL=localStorage.getItem('WMS_FB')||'';
   if(FB_URL&&Object.keys(ORDERS).length===0){
-    setTimeout(function(){ulAlert('⚡ กำลังโหลด active orders...','warn');loadActiveOrders();},2000);
+    setTimeout(function(){ulAlert('⚡ กำลังโหลด active orders...','warn');loadActiveOrders();},150);
   }
   document.getElementById('api-url').value=API_URL;
   let _fbEl=document.getElementById('fb-url');
@@ -3829,7 +3829,7 @@ function loadActiveOrders(){
   xi.onload=function(){
     var idx=null; try{idx=JSON.parse(xi.responseText);}catch(e){}
     var keys=idx?Object.keys(idx):[];
-    if(keys.length){ showLov('⚡ ดึง '+keys.length+' active orders...'); fetchOrdersBatch(keys,0,50,0,keys.length); return; }
+    if(keys.length){ showLov('⚡ ดึง '+keys.length+' active orders...'); fetchOrdersBatch(keys,0,80,0,keys.length); return; }
     _loadActiveFromStatuses(); // ไม่มีดัชนี → สแกนแบบเดิม + สร้างดัชนีให้
   };
   xi.onerror=xi.ontimeout=function(){ _loadActiveFromStatuses(); };
@@ -3852,7 +3852,7 @@ function _loadActiveFromStatuses(){
       var _p={}; keys.forEach(function(k){_p[k]=true;}); if(Object.keys(_p).length) fbPatch('/activeIdx',_p);
       if(!keys.length){hideLov();ulAlert('ไม่มี active orders — กดโหลดทั้งหมดถ้าต้องการประวัติ','warn');return;}
       showLov('⚡ ดึง '+keys.length+' active orders...');
-      fetchOrdersBatch(keys,0,50,0,keys.length);
+      fetchOrdersBatch(keys,0,80,0,keys.length);
     }catch(e){hideLov();syncFromFirebase();}  // fallback โหลดทั้งหมด
   };
   xSt.onerror=xSt.ontimeout=function(){hideLov();syncFromFirebase();};
@@ -3929,7 +3929,7 @@ function syncFromFirebaseBatch(){
     try{
       var keys=Object.keys(JSON.parse(xhr.responseText)||{});
       if(!keys.length){hideLov();ulAlert('Firebase ว่างเปล่า','err');return;}
-      fetchOrdersBatch(keys,0,50,0,keys.length);
+      fetchOrdersBatch(keys,0,80,0,keys.length);
     }catch(e){hideLov();ulAlert('Firebase error','err');}
   };
   xhr.onerror=xhr.ontimeout=function(){hideLov();ulAlert('Firebase ไม่ตอบสนอง','err');};
@@ -3944,8 +3944,14 @@ function fetchOrdersBatch(keys,offset,batchSize,done,total){
     ulAlert('🔥 Firebase sync: '+done+'/'+total+' orders','ok');
     return;
   }
-  showLov('ดึง '+(offset+1)+'-'+Math.min(offset+batchSize,total)+' / '+total+' orders...');
+  // batch แรกยังโชว์ overlay; batch ถัดไปทยอยเข้าเบื้องหลัง (ไม่บังจอ)
+  if(offset===0) showLov('⚡ ดึง active orders... '+total+' รายการ');
   var left=batch.length;
+  function _batchDone(){
+    refreshAll();                 // แสดงผลทันทีทุก batch (progressive)
+    if(offset===0){ hideLov(); saveLocal(); } // batch แรกเสร็จ → ปลดล็อกจอให้ใช้งานได้เลย ที่เหลือไหลเข้าเบื้องหลัง
+    fetchOrdersBatch(keys,offset+batchSize,batchSize,done,total);
+  }
   batch.forEach(function(key){
     var xhr=new XMLHttpRequest();
     xhr.open('GET',FB_URL+'/orders/'+key+'.json');
@@ -3969,10 +3975,10 @@ function fetchOrdersBatch(keys,offset,batchSize,done,total){
           done++;
         }
       }catch(e){}
-      if(--left===0) fetchOrdersBatch(keys,offset+batchSize,batchSize,done,total);
+      if(--left===0) _batchDone();
     };
     xhr.onerror=xhr.ontimeout=function(){
-      if(--left===0) fetchOrdersBatch(keys,offset+batchSize,batchSize,done,total);
+      if(--left===0) _batchDone();
     };
     xhr.send();
   });
