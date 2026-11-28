@@ -485,7 +485,7 @@ tbody tr:hover td{background:var(--pl)}
     <input type="file" id="fi" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleFile(this.files[0])">
     <div style="margin-top:10px;padding:10px 12px;background:var(--bg3);border-radius:var(--rx);font-size:12px;color:var(--text2)">
       คอลัมน์: <b>Order ID · SKU · แบรนด์ · ขนาด · Qty · Consign · Tracking · Status</b>
-      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-67</span>
+      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-68</span>
     </div>
     <div id="ul-alert" style="margin-top:10px"></div>
   </div>
@@ -1760,6 +1760,9 @@ function confirmUpload(mode){
       var _idxPatch={};
       _gOids.forEach(function(k){ if(ORDERS[k]) _idxPatch[encodeId(k)]=_ACTIVE_LOAD[ORDERS[k].status]?true:null; });
       if(Object.keys(_idxPatch).length) fbPatch('/activeIdx',_idxPatch);
+      // snapshot: active→เรคคอร์ดย่อ, done/cancel→null (ลบ) ในชุดเดียว
+      var _snapPatch={}; _gOids.forEach(function(k){ var o=ORDERS[k]; if(o) _snapPatch[encodeId(k)]=_ACTIVE_LOAD[o.status]?_snapRec(o):null; });
+      if(Object.keys(_snapPatch).length) fbPatch('/activeSnap',_snapPatch);
     });
   }
   document.getElementById('prev-card').style.display='none';
@@ -2162,7 +2165,7 @@ function passQCConfirm(){
   if(FB_URL&&_qo){
     var _tts=new Date().toISOString();
     fbPatch('/statuses/'+encodeId(curQCOid),{trkStatus:_qo.trkStatus,updatedAt:_tts,device:localStorage.getItem('WMS_DEV')||'WMS-PC',user:localStorage.getItem('WMS_USR')||'PC'});
-    fbPatch('/orders/'+encodeId(curQCOid),{trkStatus:_qo.trkStatus});
+    fbPatch('/orders/'+encodeId(curQCOid),{trkStatus:_qo.trkStatus});_snapSync(curQCOid);
   }
   if(API_URL){
     let saved={};
@@ -2942,7 +2945,7 @@ function quickPostpone(oid){
   o.status='postponed';o.postponedFrom=o.date||'';o.postponedAt=now;o.updatedAt=now;o.user=usr;
   if(!o.timeline)o.timeline=[];
   o.timeline.push({time:now,status:'postponed',action:'เลื่อนจัดส่ง',user:usr});
-  if(FB_URL){fbPut('/orders/'+encodeId(oid),o);fbPut('/drafts/'+encodeId(oid),null);}
+  if(FB_URL){fbPut('/orders/'+encodeId(oid),o);fbPut('/drafts/'+encodeId(oid),null);_snapSync(oid);}
   delete DRAFTS[oid];saveLocal();refreshAll();renderOrders();
   ulAlert('📅 '+oid+' เลื่อนจัดส่งแล้ว','warn');
 }
@@ -2972,6 +2975,8 @@ function forceSyncFirebase(){
     // rebuild ดัชนี active ทั้งชุด
     var _ip={}; oids.forEach(function(k){ if(ORDERS[k]) _ip[encodeId(k)]=_ACTIVE_LOAD[ORDERS[k].status]?true:null; });
     if(Object.keys(_ip).length) fbPatch('/activeIdx',_ip);
+    var _sp={}; oids.forEach(function(k){ var o=ORDERS[k]; if(o) _sp[encodeId(k)]=_ACTIVE_LOAD[o.status]?_snapRec(o):null; });
+    if(Object.keys(_sp).length) fbPatch('/activeSnap',_sp);
     if(btn){btn.textContent='✅ Sync แล้ว ('+total+')';btn.disabled=false;setTimeout(function(){btn.textContent='🔥 Sync Firebase';},3000);}
     ulAlert('🔥 Sync '+total+' ออเดอร์ขึ้น Firebase แล้ว — PDA กำลัง sync...','ok');
   });
@@ -3814,15 +3819,72 @@ function doRefresh(){
 // โหลดเฉพาะออเดอร์ที่ยัง active (เร็ว — ข้าม done/cancel ของเก่า)
 var _ACTIVE_LOAD={new:1,pick:1,qc:1,pack:1,ship:1,postponed:1,draft:1};
 // ดัชนี active บน Firebase — อัปเดตเมื่อเปลี่ยนสถานะ (เปิดแอปครั้งแรกจะเร็วขึ้นมาก)
+// เรคคอร์ดย่อสำหรับ /activeSnap — เก็บเฉพาะฟิลด์ที่ต้องใช้แสดง+ทำงาน (เปิดแอปดึงครั้งเดียวจบ)
+function _snapRec(o){
+  return {id:o.id,consign:o.consign||'',tracking:o.tracking||'',trackings:o.trackings||[],
+    items:o.items||[],status:o.status||'new',trkStatus:o.trkStatus||{},
+    sup:o.sup||'',date:o.date||'',updatedAt:o.updatedAt||'',shipDate:o.shipDate||'',
+    user:o.user||'',device:o.device||'',note:o.note||'',boxes:o.boxes||[],boxesAt:o.boxesAt||'',
+    timeline:o.timeline||[]};
+}
+// sync snapshot ของออเดอร์เดียว: active→เขียนทับ, ไม่ active→ลบ
+function _snapSync(oid){
+  if(!FB_URL||!oid)return;
+  var o=ORDERS[oid];var k=encodeId(oid);
+  if(o&&_ACTIVE_LOAD[o.status]) fbPut('/activeSnap/'+k,_snapRec(o));
+  else fbDel('/activeSnap/'+k);
+}
 function _idxActive(oid,isActive){
   if(!FB_URL||!oid)return;
-  if(isActive) fbPut('/activeIdx/'+encodeId(oid),true);
-  else fbDel('/activeIdx/'+encodeId(oid));
+  var k=encodeId(oid);
+  if(isActive){ fbPut('/activeIdx/'+k,true); var o=ORDERS[oid]; if(o) fbPut('/activeSnap/'+k,_snapRec(o)); }
+  else { fbDel('/activeIdx/'+k); fbDel('/activeSnap/'+k); }
+}
+// สร้าง snapshot ทั้งชุดจาก ORDERS ที่ active อยู่ (ใช้ตอน fallback โหลดเต็ม/backfill ครั้งเดียว)
+function _backfillActiveSnap(){
+  if(!FB_URL)return;
+  var p={}; Object.keys(ORDERS).forEach(function(oid){ var o=ORDERS[oid]; if(o&&_ACTIVE_LOAD[o.status]) p[encodeId(oid)]=_snapRec(o); });
+  if(Object.keys(p).length) fbPatch('/activeSnap',p);
 }
 function loadActiveOrders(){
   if(!FB_URL){alert('กรุณาใส่ Firebase URL ในตั้งค่าก่อนครับ');return;}
-  showLov('⚡ โหลด active orders...');
-  // 1) ลองอ่านดัชนี /activeIdx ก่อน (ก้อนเล็ก — เร็วมาก)
+  showLov('⚡ โหลด active snapshot...');
+  // 0) ลอง /activeSnap ก่อน — ก้อนเดียวครบทุก active order ยิง request เดียวจบ (เร็วสุด)
+  var xs=new XMLHttpRequest();
+  xs.open('GET',FB_URL+'/activeSnap.json');
+  xs.timeout=20000;
+  xs.onload=function(){
+    var snap=null; try{snap=JSON.parse(xs.responseText);}catch(e){}
+    var keys=snap?Object.keys(snap):[];
+    if(keys.length){
+      var _stRank={new:0,postponed:0,pick:1,qc:2,pack:3,ship:3,done:4,cancel:5};
+      var n=0;
+      keys.forEach(function(k){
+        var o=snap[k]; if(!o||!o.id)return;
+        // เรคคอร์ดเก่าค้าง (ถูกตั้ง done/cancel ที่เครื่องอื่นแต่ลบ snapshot ไม่สำเร็จ) → ข้าม+ลบทิ้ง (self-heal)
+        if(!_ACTIVE_LOAD[(o.status||'new')]){ fbDel('/activeSnap/'+k); return; }
+        var oid=o.id;
+        var ex=ORDERS[oid]?ORDERS[oid].status:''; var fbSt=o.status||'new';
+        var finalSt=(_stRank[ex]||0)>(_stRank[fbSt]||0)?ex:fbSt;
+        ORDERS[oid]={id:oid,consign:o.consign||'',tracking:o.tracking||'',trackings:o.trackings||[],
+          items:o.items||[],status:finalSt,
+          trkStatus:Object.assign({},o.trkStatus||{},ORDERS[oid]?ORDERS[oid].trkStatus||{}:{}),
+          sup:o.sup||'',date:o.date||'',updatedAt:o.updatedAt||'',shipDate:o.shipDate||'',
+          user:o.user||'',device:o.device||'',note:o.note||'',boxes:o.boxes||[],boxesAt:o.boxesAt||'',
+          timeline:o.timeline||[]};
+        n++;
+      });
+      saveLocal();refreshAll();hideLov();
+      ulAlert('⚡ โหลด snapshot: '+n+' active orders (request เดียว)','ok');
+      return;
+    }
+    _loadActiveViaIdx(); // ไม่มี snapshot → ใช้ /activeIdx เดิม (จะสร้าง snapshot ให้หลังโหลดเสร็จ)
+  };
+  xs.onerror=xs.ontimeout=function(){ _loadActiveViaIdx(); };
+  xs.send();
+}
+// โหลดผ่านดัชนี /activeIdx (ก้อนเล็ก) แล้วดึงออเดอร์ทีละชุด — ทางสำรองเมื่อยังไม่มี snapshot
+function _loadActiveViaIdx(){
   var xi=new XMLHttpRequest();
   xi.open('GET',FB_URL+'/activeIdx.json');
   xi.timeout=15000;
@@ -3942,6 +4004,7 @@ function fetchOrdersBatch(keys,offset,batchSize,done,total){
     saveLocal();refreshAll();
     hideLov();
     ulAlert('🔥 Firebase sync: '+done+'/'+total+' orders','ok');
+    _backfillActiveSnap(); // สร้าง snapshot จากสิ่งที่โหลดมา → เปิดครั้งหน้ายิง request เดียวจบ
     return;
   }
   // batch แรกยังโชว์ overlay; batch ถัดไปทยอยเข้าเบื้องหลัง (ไม่บังจอ)
@@ -4593,6 +4656,7 @@ function _pushBoxesFB(oid){
   fbPatch('/statuses/'+encodeId(oid),{boxesAt:_ts,updatedAt:_ts});
   fbPatch('/orders/'+encodeId(oid),{boxes:boxes,boxesAt:_ts});
   _syncBoxLog(oid,_ts);
+  _snapSync(oid); // อัปเดต snapshot (กล่องเปลี่ยน)
 }
 /* ===== 📦 BOX LOG (ประวัติกล่องถาวรบน Firebase — ครบเสมอ ไม่โดน prune ตามออเดอร์) ===== */
 function _syncBoxLog(oid,ts){
@@ -5129,6 +5193,7 @@ function saveEditOrder(){
     xhrSave.onload=function(){
       ulAlert('✅ บันทึก '+_savedOid+' แล้ว','ok');
       saveLocal();refreshAll();renderOrders();
+      _snapSync(_savedOid); // อัปเดต snapshot หลังแก้ไข items/ข้อมูล
     };
     xhrSave.send(JSON.stringify(o));
     // ลบ draft เก่าทิ้ง เพื่อให้ PDA โหลด items ใหม่
@@ -5374,6 +5439,7 @@ function postponeOrderFromEdit(){
   if(FB_URL){
     fbPut('/orders/'+encodeId(_editOid),o);
     fbPatch('/statuses/'+encodeId(_editOid),{status:'postponed',updatedAt:o.updatedAt});
+    _snapSync(_editOid);
     fbPut('/drafts/'+encodeId(_editOid),null);
   }
   delete DRAFTS[_editOid];
@@ -6773,7 +6839,7 @@ function completeDraftManual(oid){
   if(FB_URL){
     fbPatch('/statuses/'+encodeId(oid),{status:'qc',updatedAt:ORDERS[oid].updatedAt,trkStatus:_co.trkStatus,
       user:ORDERS[oid].user,device:localStorage.getItem('WMS_DEV')||'WMS-PC'});
-    fbPatch('/orders/'+encodeId(oid),{trkStatus:_co.trkStatus});
+    fbPatch('/orders/'+encodeId(oid),{trkStatus:_co.trkStatus});_snapSync(oid);
     fbPut('/drafts/'+encodeId(oid),null);
   }
   delete DRAFTS[oid];
