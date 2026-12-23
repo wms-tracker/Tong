@@ -173,7 +173,7 @@ input:focus{outline:none;border-color:var(--primary)}
     <div style="display:flex;flex-direction:column;gap:8px">
       <button class="btn btn-fb" onclick="syncOrdersFromFirebase()">🔥 ดึงออเดอร์จาก Firebase</button>
       <button class="btn" style="background:#DC2626;color:#fff;font-weight:700" onclick="clearSyncOrders()">🗑 ล้างและ Sync ใหม่ทั้งหมด</button>
-      <div style="text-align:center"><span style="background:#16A34A;color:#fff;font-size:11px;font-weight:700;padding:2px 10px;border-radius:6px">PDA BUILD 20260731-15</span></div>
+      <div style="text-align:center"><span style="background:#16A34A;color:#fff;font-size:11px;font-weight:700;padding:2px 10px;border-radius:6px">PDA BUILD 20260731-16</span></div>
       <div id="sync-debug" style="font-size:11px;color:var(--text2);padding:6px;background:var(--bg3);border-radius:6px;word-break:break-all"></div>
     </div>
   </div>
@@ -964,6 +964,42 @@ function syncOrdersFromFirebase(){
   var dbg=document.getElementById('sync-debug');
   if(dbg) dbg.textContent='Firebase: '+(FB||'ไม่มี URL');
   if(!FB){showAl('ใส่ Firebase URL ในตั้งค่าก่อนครับ','err');goPage('settings');return;}
+  // ⚡ ขั้น 0: ลอง /activeSnap ก่อน — ก้อนเดียวครบทุก active order (เร็วสุด เหมือน PC)
+  setSyncOk('⚡ โหลด snapshot...');
+  var xSnap=new XMLHttpRequest();
+  xSnap.open('GET',FB+'/activeSnap.json');
+  xSnap.timeout=20000;
+  xSnap.onload=function(){
+    var snap=null; try{snap=JSON.parse(xSnap.responseText);}catch(e){}
+    var keys=snap?Object.keys(snap):[];
+    if(keys.length){
+      var _stRank={new:0,postponed:0,pick:1,qc:2,pack:3,ship:3,done:4,cancel:5};
+      var keptSet={},n=0;
+      keys.forEach(function(k){
+        var o=snap[k]; if(!o||!o.id)return;
+        var fbSt=o.status||'new';
+        if(!_ACTIVE_ST[fbSt])return; // เรคคอร์ดไม่ active ค้างใน snap → ข้าม
+        var oid=o.id; keptSet[oid]=1; n++;
+        var ex=ORDERS[oid]?ORDERS[oid].status:'';
+        var finalSt=(_stRank[ex]||0)>(_stRank[fbSt]||0)?ex:fbSt;
+        ORDERS[oid]={id:oid,consign:o.consign||'',tracking:o.tracking||'',
+          trackings:o.trackings||[],items:o.items||[],status:finalSt,
+          trkStatus:Object.assign({},o.trkStatus||{},ORDERS[oid]?ORDERS[oid].trkStatus||{}:{}),
+          sup:o.sup||'',date:o.date||'',batchId:o.batchId||'',
+          updatedAt:o.updatedAt||'',editedAt:o.editedAt||''};
+      });
+      Object.keys(ORDERS).forEach(function(oid){if(!keptSet[oid])delete ORDERS[oid];});
+      save();refreshStats();renderDashboard();
+      setSyncOk('⚡ snapshot: '+n+' active orders (request เดียว)');
+      return;
+    }
+    _syncViaStatuses(); // ไม่มี snapshot → วิธีเดิม
+  };
+  xSnap.onerror=xSnap.ontimeout=function(){ _syncViaStatuses(); };
+  xSnap.send();
+}
+// วิธีเดิม: กรองจาก /statuses แล้วดึงทีละชุด (fallback เมื่อยังไม่มี snapshot)
+function _syncViaStatuses(){
   setSyncOk('⏳ กรอง active orders...');
   // ขั้น 1: ดึง /statuses.json เพื่อกรองเฉพาะ active order IDs ก่อน (เร็วกว่า shallow+fetch ทุกตัว)
   var xSt=new XMLHttpRequest();
@@ -2411,11 +2447,15 @@ function startDecode(video){
     }catch(e){useBarcodeDetector=false;}
   }
 
+  // throttle: decode ~10fps (ไม่ใช่ทุกเฟรม) + Quagga ~3fps — ลด CPU/แบต บนเครื่องยิงที่ไม่มี BarcodeDetector
+  var _lastDecode=0,_lastQuagga=0;
   function tick(){
     if(!_camRunning) return;
-    if(video.readyState===video.HAVE_ENOUGH_DATA){
-      canvas.width=video.videoWidth;
-      canvas.height=video.videoHeight;
+    var now=Date.now();
+    if(video.readyState===video.HAVE_ENOUGH_DATA && now-_lastDecode>=100){
+      _lastDecode=now;
+      if(canvas.width!==video.videoWidth)canvas.width=video.videoWidth;
+      if(canvas.height!==video.videoHeight)canvas.height=video.videoHeight;
       ctx.drawImage(video,0,0);
 
       if(useBarcodeDetector&&detector){
@@ -2430,10 +2470,11 @@ function startDecode(video){
         var imgData=ctx.getImageData(0,0,canvas.width,canvas.height);
         if(typeof jsQR!=='undefined'){
           var qr=jsQR(imgData.data,canvas.width,canvas.height,{inversionAttempts:'attemptBoth'});
-          if(qr&&qr.data){onScanResult(qr.data);return;}
+          if(qr&&qr.data){onScanResult(qr.data);_raf=requestAnimationFrame(tick);return;}
         }
-        // Fallback: Quagga สำหรับ 1D barcode
-        if(typeof Quagga!=='undefined'){
+        // Fallback: Quagga สำหรับ 1D barcode — หนักสุด (encode JPEG) จึงยิงแค่ ~3fps
+        if(typeof Quagga!=='undefined' && now-_lastQuagga>=330){
+          _lastQuagga=now;
           try{
             Quagga.decodeSingle({
               decoder:{readers:['code_128_reader','ean_reader','ean_8_reader','code_39_reader','itf_reader','upc_reader']},
