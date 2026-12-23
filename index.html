@@ -485,7 +485,7 @@ tbody tr:hover td{background:var(--pl)}
     <input type="file" id="fi" style="display:none" accept=".csv,.xlsx,.xls" onchange="handleFile(this.files[0])">
     <div style="margin-top:10px;padding:10px 12px;background:var(--bg3);border-radius:var(--rx);font-size:12px;color:var(--text2)">
       คอลัมน์: <b>Order ID · SKU · แบรนด์ · ขนาด · Qty · Consign · Tracking · Status</b>
-      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-68</span>
+      <span style="float:right;background:#16A34A;color:#fff;padding:1px 8px;border-radius:6px;font-weight:700;font-size:11px">BUILD 20260731-69</span>
     </div>
     <div id="ul-alert" style="margin-top:10px"></div>
   </div>
@@ -1283,11 +1283,21 @@ function _pruneOldOrders(){
   if(removed){try{localStorage.setItem('WMS_O',JSON.stringify(ORDERS));}catch(_){} console.log('prune: ลบประวัติเก่า '+removed+' ออเดอร์ (เหลือ '+Object.keys(ORDERS).length+')');}
 }
 
-function saveLocal(){
+var _saveTimer=null;
+function _saveLocalNow(){
+  _saveTimer=null;
   try{localStorage.setItem('WMS_O',JSON.stringify(ORDERS));}catch(_){}
   try{localStorage.setItem('WMS_SC',JSON.stringify(SC));}catch(_){}
   try{localStorage.setItem('WMS_DR',JSON.stringify(DRAFTS));}catch(_){}
 }
+// debounce: รวมการเขียนที่ถี่ๆ (SSE/สแกน/batch) เป็นครั้งเดียวต่อ ~500ms — ลดการ stringify ทั้งก้อนซ้ำๆ
+function saveLocal(){
+  if(_saveTimer)clearTimeout(_saveTimer);
+  _saveTimer=setTimeout(_saveLocalNow,500);
+}
+// flush ทันทีเมื่อจะปิด/ซ่อนหน้า — กันข้อมูลที่ค้างใน debounce หาย
+window.addEventListener('beforeunload',function(){if(_saveTimer){clearTimeout(_saveTimer);_saveLocalNow();}});
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden'&&_saveTimer){clearTimeout(_saveTimer);_saveLocalNow();}});
 
 /* ======= LOGIN / USERS ======= */
 var USERS={};
@@ -3389,8 +3399,8 @@ async function startAutoSync() {
 
 async function autoSyncTick() {
   if(FB_URL){
-    // ใช้ syncStatusesNow ซึ่ง handle ทั้ง status + trkStatus + editedAt ครบ
-    syncStatusesNow();
+    // poll เฉพาะเมื่อ SSE หลุด (SSE push real-time อยู่แล้ว) — ประหยัดโควต้า
+    _pollStatusesIfNeeded();
     var el=document.getElementById('last-sync-txt');
     if(el)el.textContent='sync '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
     return;
@@ -3785,7 +3795,7 @@ function startFirebaseStream(){
 
 // Periodic status sync (fallback กรณี SSE ขาด) — SSE push real-time อยู่แล้ว + มี throttle 10 วิกัน poll ซ้ำ
 setInterval(function(){
-  if(FB_URL&&document.visibilityState==='visible') syncStatusesNow();
+  if(FB_URL&&document.visibilityState==='visible') _pollStatusesIfNeeded();
 },30000);
 
 // Push order status to Firebase when changed
@@ -5382,6 +5392,18 @@ function delDraftPC(oid){
 
 
 var _lastStatusSync=0;
+var _lastFullPull=0;
+// SSE ยังต่ออยู่ไหม (readyState 1 = OPEN)
+function _sseAlive(){ return !!(_fbStream && _fbStream.readyState===1); }
+// poll /statuses เฉพาะเมื่อจำเป็น: ถ้า SSE ต่ออยู่ให้ข้าม (SSE push real-time แล้ว)
+// ยกเว้น safety pull ทุก 5 นาที กันกรณี SSE พลาด event — ประหยัดโควต้า Firebase มาก
+function _pollStatusesIfNeeded(){
+  if(!FB_URL)return;
+  var now=Date.now();
+  if(_sseAlive() && now-_lastFullPull<300000) return; // SSE ดี + เพิ่ง pull ไม่ถึง 5 นาที → ข้าม
+  _lastFullPull=now;
+  syncStatusesNow(true);
+}
 function syncStatusesNow(force){
   if(!FB_URL)return;
   // กันยิงซ้ำถี่ (poll + visibilitychange อาจชนกัน) — SSE push real-time อยู่แล้ว poll เป็นแค่ fallback
@@ -7249,8 +7271,8 @@ setTimeout(function(){
     startUploadSSEPc();   // ฟัง /lastUpload — auto pull เมื่อเครื่องอื่นอัพโหลด
     // ★ polling sync สถานะทุก 15 วิ (กัน SSE หลุดแล้ว QC จาก PDA ไม่ขึ้น) — ทำงานแม้ไม่มี API_URL
     syncStatusesNow();
-    setInterval(function(){if(document.visibilityState==='visible')syncStatusesNow();},30000);
-    document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')syncStatusesNow();});
+    setInterval(function(){if(document.visibilityState==='visible')_pollStatusesIfNeeded();},30000);
+    document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')_pollStatusesIfNeeded();});
     _updateQueueBadge();  // แสดง badge ถ้ามีข้อมูลค้างจาก session ก่อน
     if(_fbQueue.length) setTimeout(_drainFbQueue,2000); // ลองส่งของค้างตอนเปิด
 

@@ -173,7 +173,7 @@ input:focus{outline:none;border-color:var(--primary)}
     <div style="display:flex;flex-direction:column;gap:8px">
       <button class="btn btn-fb" onclick="syncOrdersFromFirebase()">🔥 ดึงออเดอร์จาก Firebase</button>
       <button class="btn" style="background:#DC2626;color:#fff;font-weight:700" onclick="clearSyncOrders()">🗑 ล้างและ Sync ใหม่ทั้งหมด</button>
-      <div style="text-align:center"><span style="background:#16A34A;color:#fff;font-size:11px;font-weight:700;padding:2px 10px;border-radius:6px">PDA BUILD 20260731-16</span></div>
+      <div style="text-align:center"><span style="background:#16A34A;color:#fff;font-size:11px;font-weight:700;padding:2px 10px;border-radius:6px">PDA BUILD 20260731-17</span></div>
       <div id="sync-debug" style="font-size:11px;color:var(--text2);padding:6px;background:var(--bg3);border-radius:6px;word-break:break-all"></div>
     </div>
   </div>
@@ -529,7 +529,12 @@ function computeOrderStatus(o){
 var _timer=null;
 
 function ls(k,v){if(v===undefined)return localStorage.getItem(k);if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v);}
-function save(){ls('PDA_O',JSON.stringify(ORDERS));ls('PDA_SC',JSON.stringify(SC));ls('PDA_DR',JSON.stringify(DRAFTS));}
+var _saveTimer=null;
+function _saveNow(){_saveTimer=null;ls('PDA_O',JSON.stringify(ORDERS));ls('PDA_SC',JSON.stringify(SC));ls('PDA_DR',JSON.stringify(DRAFTS));}
+// debounce: รวมการเขียนถี่ๆ เป็นครั้งเดียวต่อ ~500ms + flush ตอนปิด/ซ่อนหน้า
+function save(){if(_saveTimer)clearTimeout(_saveTimer);_saveTimer=setTimeout(_saveNow,500);}
+window.addEventListener('beforeunload',function(){if(_saveTimer){clearTimeout(_saveTimer);_saveNow();}});
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden'&&_saveTimer){clearTimeout(_saveTimer);_saveNow();}});
 function scKey(oid,sku,trk){return oid+'||'+sku+(trk?'||'+trk:'');}
 function encId(id){return (id||'').replace(/\./g,'_').replace(/\//g,'-').replace(/\[/g,'(').replace(/\]/g,')');}
 function decId(id){return (id||'').replace(/_/g,'.');}
@@ -680,7 +685,7 @@ function init(){
   }
   if(API) setTimeout(startAutoSync,2000);
   _timer=setInterval(function(){
-    if(FB){syncDraftsFromFB();syncCancels();syncEditedOrders();syncFBStatuses();}
+    if(FB){syncDraftsFromFB();syncCancels();syncEditedOrders();_pollStatusesP();}
     if(API) syncStatus();
   },30000);
 }
@@ -1325,6 +1330,16 @@ function startUploadSSE(){
 }
 
 /* ===== SYNC STATUSES FROM FIREBASE (polling fallback) ===== */
+// poll /statuses เฉพาะเมื่อ SSE หลุด (SSE push real-time อยู่แล้ว) + safety pull ทุก 5 นาที — ประหยัดโควต้า
+var _lastFullPullP=0;
+function _sseAliveP(){ return !!(_statusSSE && _statusSSE.readyState===1); }
+function _pollStatusesP(){
+  if(!FB)return;
+  var now=Date.now();
+  if(_sseAliveP() && now-_lastFullPullP<300000) return;
+  _lastFullPullP=now;
+  syncFBStatuses();
+}
 function syncFBStatuses(){
   if(!FB) return;
   fbGet('/statuses',function(err,data){
